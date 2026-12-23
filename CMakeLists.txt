@@ -17,7 +17,7 @@ target_include_directories(rosetools
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-add_library(compiler]
+add_library(compiler
     src/file.cpp
     src/lexer.cpp
 )
