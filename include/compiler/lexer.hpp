@@ -45,12 +45,20 @@ private:
     std::size_t column = 1;
     const std::size_t len = source.size();
 
-
     bool is_at_end() const;
     char current() const;
+    char peek(int offset = 1) const;
 
     void advance();
     void break_line();
 
-    void emplace_token(TokenType type, std::string value);
+    void emplace_token_here(TokenType type, std::string value);
+
+    void Lexer::scan_indentation(bool& beginning_of_line, std::vector<int>& indentation_stack);
+    void scan_number();
+    void scan_identifier();
+    void scan_operator();
+
+
+
 };
