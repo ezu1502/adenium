@@ -21,7 +21,23 @@ add_library(compiler
     src/file.cpp
     src/lexer.cpp
 )
+
 target_include_directories(compiler
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+add_executable(rosetest
+    src/rosetest.cpp
+)
+
+
+target_link_libraries(compiler # Declara que compiler depende de rosetools
+    PUBLIC
+        rosetools
+)
+
+target_link_libraries(rosetest # Declara que rosetest depende de compiler
+    PRIVATE
+        compiler
 )

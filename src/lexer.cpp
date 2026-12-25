@@ -1,12 +1,13 @@
-#include <algorithm>
 #include <vector>
 #include <cstddef>
 #include <cctype>
-#include <unordered_set>
+#include <format>
+#include <iostream>
 
 #include <compiler/lexer.hpp>
 #include <rosetools/rosetools.hpp>
 #include <compiler/vocab.hpp>
+#include <compiler/token.hpp>
 
 const std::size_t INDENT_SIZE = rosetools::constants::INDENT_SIZE;
 
@@ -68,6 +69,12 @@ void Lexer::scan_indentation(bool& beginning_of_line, std::vector<int>& indentat
         this->advance();
     }
 
+    if (current() == '\n' || this->is_at_end()){
+        return;
+    }
+
+
+
     if (spaces % INDENT_SIZE != 0){ // Proíbe indentações não múltiplas de 4
         rosetools::runtime_error("Indentation must be multiple of 4"); // Depois deixar o erro mais elaborado
     }
@@ -82,12 +89,23 @@ void Lexer::scan_indentation(bool& beginning_of_line, std::vector<int>& indentat
     }
     
     else if (spaces < indentation_stack.back()){ // Detecta Dedents
-        while (spaces < indentation_stack.back()){ 
+        int dedents_needed = 0;
+
+        std::size_t index = indentation_stack.size() - 1;
+        while (spaces < indentation_stack[index]){ 
+            dedents_needed++;
+            if (index == 0){
+                break;
+            }
+            index--;
+        }
+        if (spaces != indentation_stack[index]){ 
+            rosetools::runtime_error("Inconsistent indentation");
+        }
+
+        for (int i = 0; i < dedents_needed; i++){
             indentation_stack.pop_back();
             this->emplace_token_here(TokenType::DEDENT, "dedent");
-        }
-        if (spaces != indentation_stack.back()){ 
-            rosetools::runtime_error("Inconsistent indentation");
         }
     }
     
@@ -229,12 +247,13 @@ void Lexer::scan_comment(){
 
     std::size_t start = this->cursor;
     std::size_t start_line = this->line;
-    std::size_t start_column = this->column;
+    std::size_t start_column = this->column - 1;
 
     char second_char = current();
 
     if (second_char == '#'){
         advance();
+        start++;
     }
 
     auto stop_condition = [this, second_char]() -> bool {
@@ -246,7 +265,7 @@ void Lexer::scan_comment(){
     while (!stop_condition()){
         advance();
         
-        if (current() == '\n'){ // Só chega aqui se for multilinha, \n quebra o loop
+        if (second_char == '#' && current() == '\n'){ // Só chega aqui se for multilinha, \n quebra o loop
             advance();
             break_line();
         }
@@ -260,10 +279,7 @@ void Lexer::scan_comment(){
         advance();
         advance();
     }
-    else {
-        advance();
-        break_line();
-    }
+
 }
 
 void Lexer::scan_string(){
@@ -272,7 +288,7 @@ void Lexer::scan_string(){
 
     std::size_t start = this->cursor;
     std::size_t start_line = this->line;
-    std::size_t start_column = this->column;
+    std::size_t start_column = this->column - 1;
 
     bool escaped = false;
     while (true){
@@ -297,8 +313,9 @@ void Lexer::scan_string(){
     advance(); // Consome a aspa final
 }
 
-std::vector<Token> Lexer::tokenize(){
+Lexer& Lexer::tokenize(){
     this->tokens.clear();
+    this->is_tokenized = false;
     this->cursor = 0;
     this->line = 1;
     this->column = 1;
@@ -307,19 +324,7 @@ std::vector<Token> Lexer::tokenize(){
 
     std::vector<int> indentation_stack = {0};
 
-    // TODO Corrigir INDENT e DEDENT fantasmas em linhas vazias
-    // TODO Validar nível de indentação antes de emitir DEDENTs
-    // TODO Sincronizar beginning_of_line após comentários
-    // TODO Revisar controle de quebras de linha em comentários
-    // TODO Fazer a posição dos tokens STRING apontar para a aspa inicial
-    // TODO Fazer a posição dos tokens COMMENT apontar para o # inicial
-    // TODO Definir comportamento de pontos após números hexadecimais
-    // TODO Tratar caracteres desconhecidos no tokenizer    while(!this->is_at_end()){
-        if (beginning_of_line){ // lógica de indentação
-            this->scan_indentation(beginning_of_line, indentation_stack);
-            continue;
-        }
-
+    while(!this->is_at_end()){
         if (current() == '\n'){ // Detecta quebra de linha
             this->emplace_token_here(TokenType::NEWLINE, "\\n");
 
@@ -330,40 +335,58 @@ std::vector<Token> Lexer::tokenize(){
             
             continue;
         }
+        if (beginning_of_line){ // lógica de indentação
+            this->scan_indentation(beginning_of_line, indentation_stack);
+            continue;
+        }
 
-        while (current() == ' '){ // Ignora espaços
+        while (current() == ' ' || current() == '\t'){ // Ignora espaços
             advance();
         }
+        if (current() == '\n'){
+            continue;
+        }
+        if (!this->is_at_end()){ // Evita que o \0 caia no else
+            if (std::isdigit(unchar(this->current()))){ // Primeiro caractere é numérico
+                        this->scan_number(); // Detecta número
+                        continue;
+                    }
+
+            else if (could_start_identifier(current())){ // Primeiro caractere é alpha ou underline
+                this->scan_identifier();
+                continue;
+            }
+
+            else if (is_an_operator(current())){ // Operador
+                this->scan_operator();
+                continue;
+            }
+            
+            else if (is_a_delimiter(current())){ // Delimitador
+                this->scan_delimiter();
+                continue;
+            }
+
+            else if (current() == '\'' || current() == '\"'){ // Strings
+                this->scan_string();
+                continue;
+            }
+
+            else if (current() == '#'){ // Comentários
+                this->scan_comment();
+                continue;
+            }
+
+            else { // Caractere desconhecido 
+                rosetools::runtime_error(std::format(
+                    "Unexpected character '{}' at line {}, column {}",
+                    current(),
+                    this->line,
+                    this->column
+                ));
+            }
+        }
         
-        if (std::isdigit(unchar(this->current()))){ // Primeiro caractere é numérico
-            this->scan_number(); // Detecta número
-            continue;
-        }
-
-        else if (could_start_identifier(current())){ // Primeiro caractere é alpha ou underline
-            this->scan_identifier();
-            continue;
-        }
-
-        else if (is_an_operator(current())){ // Operador
-            this->scan_operator();
-            continue;
-        }
-        
-        else if (is_a_delimiter(current())){ // Delimitador
-            this->scan_delimiter();
-            continue;
-        }
-
-        else if (current() == '\'' || current() == '\"'){ // Strings
-            this->scan_string();
-            continue;
-        }
-
-        else if (current() == '#'){ // Comentários
-            this->scan_comment();
-            continue;
-        }
     }
 
     while (indentation_stack.back() != 0){ // Termina as dedentações depois que os tokens acabaram
@@ -372,4 +395,29 @@ std::vector<Token> Lexer::tokenize(){
     }
 
     this->emplace_token_here(TokenType::END, "end"); // Fim do arquivo
+
+    this->is_tokenized = true;
+    return *this;
+}
+
+void Lexer::print_tokens() const {
+    if (this->tokens.empty()) {
+        std::cout << "No tokens detected.\n";
+        return;
+    }
+
+    for (Token token : this->tokens){
+        std::cout << std::format(
+            "{}(\"{}\")\n", // OPERATOR("*"), por exemplo.
+            token_type_name(token.type),
+            token.value
+        );
+    }
+}
+
+Lexer& Lexer::operator()(){
+    if (this->is_tokenized){
+        this->tokenize();
+    }
+    return *this;
 }

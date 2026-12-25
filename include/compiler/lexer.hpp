@@ -5,37 +5,18 @@
 #include <vector>
 #include <cstddef>
 
-enum class TokenType {
-    KEYWORD,
-    NUMBER,
-    IDENTIFIER,
-    OPERATOR,
-    INDENT,
-    DEDENT,
-    NEWLINE,
-    DELIMITER,
-    STRING,
-    COMMENT,
-    END
-};
-
-struct Token {
-    Token(TokenType t, std::string v, std::size_t line, std::size_t column)
-        : type(t), value(std::move(v)), line(line), column(column) {}
-
-    TokenType type;
-    std::string value;
-
-    std::size_t line;
-    std::size_t column;
-
-};
+#include <compiler/token.hpp>
 
 class Lexer {
 public:
     Lexer(const std::string& source) : source(source) {}
 
-    std::vector<Token> tokenize();
+    Lexer& tokenize();
+
+    void print_tokens() const;
+
+    Lexer& operator()();
+    
 private:
     const std::string source;
 
@@ -45,6 +26,8 @@ private:
     std::size_t line = 1;
     std::size_t column = 1;
     const std::size_t len = source.size();
+
+    bool is_tokenized = false;
 
     bool is_at_end() const;
     char current() const;
@@ -66,3 +49,4 @@ private:
 
 
 };
+
