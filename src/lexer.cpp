@@ -14,10 +14,15 @@ unsigned char unchar(char c) {
     return static_cast<unsigned char>(c);
 }
 
-bool could_start_identifier(char c){
+bool could_start_identifier(const char c){
     return std::isalnum(unchar(c)) || c == '_';
 }
-
+bool is_an_operator(const char c){
+    return OPERATORS.contains(std::string(1, c));
+}
+bool is_a_delimiter(const char c){
+    return DELIMITERS.contains(std::string(1, c));
+}
 
 void Lexer::advance(){
     this->cursor++;
@@ -37,8 +42,6 @@ char Lexer::current() const{
     return this->is_at_end() ? '\0' : this->source[this->cursor];
 }
 
-
-
 char Lexer::peek(int offset) const {
     if (offset == 0){
         offset = 1;
@@ -56,7 +59,6 @@ char Lexer::peek(int offset) const {
 void Lexer::emplace_token_here(TokenType type, std::string value){
     this->tokens.emplace_back(type, value, this->line, this->column);
 }
-
 
 void Lexer::scan_indentation(bool& beginning_of_line, std::vector<int>& indentation_stack){
     int spaces = 0;
@@ -182,9 +184,117 @@ void Lexer::scan_identifier(){
     this->tokens.emplace_back(type, value, this->line, start_column);
 }
 
-
 void Lexer::scan_operator(){
-    
+    std::size_t start_column = this->column;
+
+    std::string candidate = std::string(1, this->current());
+    advance();
+
+    if (is_an_operator(current())){ // Vê se o próximo é operador também
+        if (OPERATORS.contains(candidate + current())){
+            candidate += current();
+            advance();  
+
+            if (is_an_operator(current())){
+                if (OPERATORS.contains(candidate + current())){
+                    candidate += current();
+                    advance(); 
+                }
+            }
+        }
+    }
+
+    this->tokens.emplace_back(TokenType::OPERATOR, candidate, this->line, start_column);
+}
+
+void Lexer::scan_delimiter(){
+    std::size_t start_column = this->column;
+
+    std::string candidate = std::string(1, this->current());
+    advance(); // Consome o caractere que guardamos em candidate
+
+    if (is_a_delimiter(current())){ // Vê se o próximo é operador também
+        if (DELIMITERS.contains(candidate + current())){
+            candidate += current();
+            advance();  
+        }
+    }
+
+    this->tokens.emplace_back(TokenType::DELIMITER, candidate, this->line, start_column);
+}
+
+void Lexer::scan_comment(){
+    // current() é # 
+    advance();
+
+    std::size_t start = this->cursor;
+    std::size_t start_line = this->line;
+    std::size_t start_column = this->column;
+
+    char second_char = current();
+
+    if (second_char == '#'){
+        advance();
+    }
+
+    auto stop_condition = [this, second_char]() -> bool {
+        return second_char == '#'
+            ? this->is_at_end() || (current() == '#' && this->peek() == '#')
+            : this->is_at_end() || (current() == '\n');
+    };
+
+    while (!stop_condition()){
+        advance();
+        
+        if (current() == '\n'){ // Só chega aqui se for multilinha, \n quebra o loop
+            advance();
+            break_line();
+        }
+    }
+
+    std::string value = this->source.substr(start, this->cursor - start);
+
+    this->tokens.emplace_back(TokenType::COMMENT, value, start_line, start_column);
+
+    if (second_char == '#'){
+        advance();
+        advance();
+    }
+    else {
+        advance();
+        break_line();
+    }
+}
+
+void Lexer::scan_string(){
+    char opener = current();
+    advance(); // Consome a aspa inicial
+
+    std::size_t start = this->cursor;
+    std::size_t start_line = this->line;
+    std::size_t start_column = this->column;
+
+    bool escaped = false;
+    while (true){
+        if (current() == opener && !escaped){
+            break;
+        }
+        if (this->is_at_end() || current() == '\n'){
+            rosetools::runtime_error("Unterminated string literal!");
+        }
+        if (current() == '\\'){
+            escaped = !escaped;
+        }
+        else if (escaped){
+            escaped = false;
+        }
+        advance();
+    }
+
+    std::string value = this->source.substr(start, this->cursor - start);
+    this->tokens.emplace_back(TokenType::STRING, value, start_line, start_column);
+
+    advance(); // Consome a aspa final
 }
 
 std::vector<Token> Lexer::tokenize(){
@@ -197,8 +307,14 @@ std::vector<Token> Lexer::tokenize(){
 
     std::vector<int> indentation_stack = {0};
 
-    
-    while(!this->is_at_end()){
+    // TODO Corrigir INDENT e DEDENT fantasmas em linhas vazias
+    // TODO Validar nível de indentação antes de emitir DEDENTs
+    // TODO Sincronizar beginning_of_line após comentários
+    // TODO Revisar controle de quebras de linha em comentários
+    // TODO Fazer a posição dos tokens STRING apontar para a aspa inicial
+    // TODO Fazer a posição dos tokens COMMENT apontar para o # inicial
+    // TODO Definir comportamento de pontos após números hexadecimais
+    // TODO Tratar caracteres desconhecidos no tokenizer    while(!this->is_at_end()){
         if (beginning_of_line){ // lógica de indentação
             this->scan_indentation(beginning_of_line, indentation_stack);
             continue;
@@ -219,18 +335,35 @@ std::vector<Token> Lexer::tokenize(){
             advance();
         }
         
-        // Melhorar reconhecimento de números, permitir 3.14, 1e5 e 0xFF
-
         if (std::isdigit(unchar(this->current()))){ // Primeiro caractere é numérico
             this->scan_number(); // Detecta número
             continue;
         }
 
-        else if (could_start_identifier(current())){
+        else if (could_start_identifier(current())){ // Primeiro caractere é alpha ou underline
             this->scan_identifier();
             continue;
         }
+
+        else if (is_an_operator(current())){ // Operador
+            this->scan_operator();
+            continue;
+        }
         
+        else if (is_a_delimiter(current())){ // Delimitador
+            this->scan_delimiter();
+            continue;
+        }
+
+        else if (current() == '\'' || current() == '\"'){ // Strings
+            this->scan_string();
+            continue;
+        }
+
+        else if (current() == '#'){ // Comentários
+            this->scan_comment();
+            continue;
+        }
     }
 
     while (indentation_stack.back() != 0){ // Termina as dedentações depois que os tokens acabaram

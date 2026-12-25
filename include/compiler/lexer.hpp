@@ -15,6 +15,7 @@ enum class TokenType {
     NEWLINE,
     DELIMITER,
     STRING,
+    COMMENT,
     END
 };
 
@@ -54,10 +55,13 @@ private:
 
     void emplace_token_here(TokenType type, std::string value);
 
-    void Lexer::scan_indentation(bool& beginning_of_line, std::vector<int>& indentation_stack);
+    void scan_indentation(bool& beginning_of_line, std::vector<int>& indentation_stack);
     void scan_number();
     void scan_identifier();
     void scan_operator();
+    void scan_delimiter();
+    void scan_string();
+    void scan_comment();
 
 
 
